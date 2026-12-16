@@ -1,5 +1,6 @@
 from pathlib import Path
 from tqdm import tqdm
+import sys
 import tomllib
 import time
 
@@ -17,7 +18,7 @@ try:
 except:
     print("config.toml не найден")
     input()
-    exit()
+    sys.exit()
 
 settings = config["settings"]
 sleep_time = settings['sleep_time']
@@ -30,7 +31,7 @@ def get_input_files():
     if not files:
         print("Нет файлов для обработки")
         input()
-        exit()
+        sys.exit()
     elif len(files) % 10 == 1:
         print(f"В очереди {len(files)} файл")
     elif len(files) % 10 <= 4:
@@ -73,7 +74,7 @@ def main():
         parse(file)
     print("Все файлы обработаны")
     input()
-    exit()
+    sys.exit()
 
 
 if __name__ == '__main__':
