@@ -37,8 +37,10 @@ def make_expected_values():
 def make_html(value):
     return (
         "<html><body>"
-        f'<div class="common-text__title">{TITLE}</div>'
-        f'<div class="common-text__value">{value}</div>'
+        '<section class="blockInfo__section">'
+        f'<span class="section__title">{TITLE}</span>'
+        f'<span class="section__info">{value}</span>'
+        "</section>"
         "</body></html>"
     )
 
@@ -57,7 +59,7 @@ def test_pipeline_processes_test_data_and_moves_result(app_module, tmp_path, mon
         requests_urls.append(url)
         return FakeResponse(make_html(expected[url]))
 
-    monkeypatch.setattr(parser_module.requests, "get", fake_get)
+    monkeypatch.setattr(parser_module._session, "get", fake_get)
     monkeypatch.setattr(app_module.time, "sleep", lambda seconds: sleeps.append(seconds))
 
     app_module.parse(input_file)
@@ -101,7 +103,7 @@ def test_pipeline_moves_already_processed_file_without_requests(
         requests_urls.append(url)
         raise AssertionError("requests should not be called for a processed file")
 
-    monkeypatch.setattr(parser_module.requests, "get", fake_get)
+    monkeypatch.setattr(parser_module._session, "get", fake_get)
 
     app_module.parse(input_file)
 
