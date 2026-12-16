@@ -3,9 +3,11 @@ src/__pycache__/
 build
 dist
 *.spec
+.pytest_cache/
 
 # ParserFiles
 *.xlsx
+!test-data.xlsx
 input/
 output/
 config.toml

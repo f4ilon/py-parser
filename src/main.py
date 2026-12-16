@@ -41,10 +41,13 @@ def get_input_files():
 
 
 def parse(input_file):
+    output_dir = Path("output")
+    output_dir.mkdir(parents=True, exist_ok=True)
+
     params = xlsx_info(input_file)
     if params[1] == 0:
         print(f"Файл {input_file.name} уже обработан")
-        input_file.rename("output\\"+input_file.name)
+        input_file.rename(output_dir / input_file.name)
         return
 
     for _ in tqdm(range(params[1]), desc=f"Обработка файла {input_file.name}", unit="%"):
@@ -59,7 +62,7 @@ def parse(input_file):
         params[0][0] += 1
         time.sleep(sleep_time)
 
-    input_file.rename("output\\"+input_file.name)
+    input_file.rename(output_dir / input_file.name)
 
     
 def main():
