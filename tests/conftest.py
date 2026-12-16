@@ -18,7 +18,7 @@ def app_module(tmp_path, monkeypatch):
         '[settings]\n'
         'debug = false\n'
         'sleep_time = 5\n'
-        'title = ["Цена договора", "Заключение договора", "Срок исполнения"]\n',
+        'title = ["Способ закупки"]\n',
         encoding="utf-8",
     )
     monkeypatch.chdir(tmp_path)

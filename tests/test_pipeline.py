@@ -8,7 +8,7 @@ import parser as parser_module
 
 ROOT = Path(__file__).resolve().parents[1]
 TEST_DATA = ROOT / "test-data.xlsx"
-TITLES = ["Цена договора", "Заключение договора", "Срок исполнения"]
+TITLE = "Способ закупки"
 
 
 class FakeResponse:
@@ -28,22 +28,19 @@ def make_expected_values():
 
     for row in range(2, ws.max_row + 1):
         url = ws.cell(row=row, column=2).value
-        expected[url] = {
-            "Цена договора": f"{row * 1000:,},00 ₽".replace(",", " "),
-            "Заключение договора": f"{row:02d}.01.2026",
-            "Срок исполнения": f"01.01.2026 — 3{row % 10}.12.2026",
-        }
+        methods = ["Электронный аукцион", "Закупка у единственного поставщика"]
+        expected[url] = methods[row % len(methods)]
 
     return expected
 
 
-def make_html(values):
-    items = "".join(
-        f'<div class="common-text__title">{title}</div>'
-        f'<div class="common-text__value">{values[title]}</div>'
-        for title in TITLES
+def make_html(value):
+    return (
+        "<html><body>"
+        f'<div class="common-text__title">{TITLE}</div>'
+        f'<div class="common-text__value">{value}</div>'
+        "</body></html>"
     )
-    return f"<html><body>{items}</body></html>"
 
 
 def test_pipeline_processes_test_data_and_moves_result(app_module, tmp_path, monkeypatch):
@@ -78,11 +75,9 @@ def test_pipeline_processes_test_data_and_moves_result(app_module, tmp_path, mon
 
     for row, url in enumerate(expected, start=2):
         assert ws.cell(row=row, column=2).value == url
-        assert ws.cell(row=row, column=3).value == expected[url]["Цена договора"]
-        assert ws.cell(row=row, column=4).value == expected[url]["Заключение договора"]
-        assert ws.cell(row=row, column=5).value == expected[url]["Срок исполнения"]
+        assert ws.cell(row=row, column=3).value == expected[url]
 
-    assert len(requests_urls) == len(expected) * len(TITLES)
+    assert len(requests_urls) == len(expected)
     assert sleeps == [5] * len(expected)
 
 
@@ -97,8 +92,7 @@ def test_pipeline_moves_already_processed_file_without_requests(
     wb = load_workbook(input_file)
     ws = wb.active
     for row in range(2, ws.max_row + 1):
-        for column in range(3, 6):
-            ws.cell(row=row, column=column).value = "done"
+        ws.cell(row=row, column=3).value = "Электронный аукцион"
     wb.save(input_file)
 
     requests_urls = []
