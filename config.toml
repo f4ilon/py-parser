@@ -1,4 +1,4 @@
 [settings]
-debug = true
+debug = true 
 sleep_time = 5
-title = "text_title"
+title = ["Цена договора" ,"Заключение договора", "Срок исполнения"]

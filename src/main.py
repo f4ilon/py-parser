@@ -1,47 +1,28 @@
 from pathlib import Path
 from tqdm import tqdm
 import tomllib
-import time 
-import random
+import time
 
 
-from parser import parse_value_by_title, parse_all_pairs
+from parser import parse_by_title
 from xlsx import save_cell, cell_value, xlsx_info
 from fs import get_xlsx
 
 
-STD_CONFIG = """\
-[settings]
-sleep_time = 5
-title = "text_title"\
-"""
-
-config = tomllib
 
 
-def load_config():
-    global config
-    with open('config.toml', 'rb') as config_file:
-        config = tomllib.load(config_file)
-    print("config загружен")
-    return config
+try:
+    with open("config.toml", "rb") as f:
+        config = tomllib.load(f)
+except:
+    print("config.toml не найден")
+    input()
+    exit()
 
+settings = config["settings"]
+sleep_time = settings['sleep_time']
+title_text = settings['title']
 
-def init():
-    folder = Path("input")
-    folder.mkdir(exist_ok=True)
-    folder = Path("output")
-    folder.mkdir(exist_ok=True)
-
-    config_file = Path("config.toml")
-    if not config_file.exists():
-        config_file.write_text(STD_CONFIG, encoding="utf-8")
-        print("config.toml создан")
-    else:
-        print("config.toml найден")
-
-    global config
-    load_config()
 
 
 def get_input_files():
@@ -67,21 +48,21 @@ def parse(input_file):
         return
 
     for _ in tqdm(range(params[1]), desc=f"Обработка файла {input_file.name}", unit="%"):
-        title_text = 'Способ осуществления закупки'
         url = cell_value(input_file, params[0])
 
-        parse_result = parse_value_by_title(url, title_text)
+        for x in range(len(title_text)):
+        
+            parse_result = parse_by_title(url, title_text[x])
 
-        save_cell(input_file, params[0], parse_result)
+            save_cell(input_file, [params[0][0], params[0][1] + x], parse_result)
 
         params[0][0] += 1
-        time.sleep(config['settings']['sleep_time'])
+        time.sleep(sleep_time)
 
     input_file.rename("output\\"+input_file.name)
 
     
 def main():
-    init()
 
     queue = get_input_files()
 
