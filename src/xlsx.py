@@ -12,23 +12,43 @@ def _is_url(value) -> bool:
     return isinstance(value, str) and value.strip().startswith("https://")
 
 
-def _first_url(ws):
+def _read_headers(ws):
+    """Находим заголовок URL и сохраняем номера столбцов для записи результатов."""
     for row in ws.iter_rows():
-        for cell in row:
-            if _is_url(cell.value):
-                return cell
-    return None
+        links = [
+            cell for cell in row
+            if isinstance(cell.value, str) and cell.value.strip().casefold() == "url"
+        ]
+        if not links:
+            continue
+        if len(links) > 1:
+            raise ValueError("В строке заголовков должно быть только одно поле «url»")
+        header = links[0]
+        fields = {}
+        for cell in row[header.column:]:
+            if is_blank(cell.value):
+                continue
+            if not isinstance(cell.value, str) or cell.data_type in ("f", "e"):
+                raise ValueError(f"В ячейке {cell.coordinate} ожидается текстовый заголовок")
+            fields[cell.column] = cell.value.strip()
+        if not fields:
+            raise ValueError("Укажите названия полей справа от заголовка «url»")
+        return header, fields
+    raise ValueError("На активном листе не найден заголовок «url»")
 
 
 def pending_urls(ws):
-    """Ищем столбец по первой ссылке, даже если эта строка уже обработана."""
-    first = _first_url(ws)
-    if first is None:
-        return
-    col = first.column
-    for link, result in ws.iter_rows(min_row=first.row, min_col=col, max_col=col + 1):
-        if _is_url(link.value) and is_blank(result.value):
-            yield link.row, col, link.value.strip()
+    """Для каждой ссылки возвращаем только незаполненные поля этой строки."""
+    header, fields = _read_headers(ws)
+    for row in range(header.row + 1, ws.max_row + 1):
+        link = ws.cell(row, header.column)
+        if not _is_url(link.value):
+            continue
+        missing = {
+            col: title for col, title in fields.items() if is_blank(ws.cell(row, col).value)
+        }
+        if missing:
+            yield link, missing
 
 
 def save_workbook(wb, path: Path):
@@ -48,8 +68,8 @@ def xlsx_info(input_file: str | Path):
         urls = list(pending_urls(wb.active))
         if not urls:
             return [[0, 0], 0]
-        row, col, _ = urls[0]
-        return [[row, col], len(urls)]
+        link, _ = urls[0]
+        return [[link.row, link.column], len(urls)]
     finally:
         wb.close()
 

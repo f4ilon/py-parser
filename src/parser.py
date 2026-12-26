@@ -1,6 +1,7 @@
 from bs4 import BeautifulSoup
 import hashlib
 import json
+from pathlib import Path
 import re
 import sys
 import time
@@ -9,10 +10,20 @@ from urllib.parse import urlsplit
 import requests
 
 
+class _ZakupkiAdapter(requests.adapters.HTTPAdapter):
+    """Используем корневой сертификат НУЦ только для запросов к zakupki.gov.ru."""
+
+    def send(self, request, **kwargs):
+        kwargs["verify"] = str(Path(__file__).with_name("russian_trusted_root_ca.pem"))
+        return super().send(request, **kwargs)
+
+
 headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'}
 
 _session = requests.Session()
 _session.headers.update(headers)
+_session.mount("https://zakupki.gov.ru/", _ZakupkiAdapter())
+_session.mount("https://zakupki.gov.ru:443/", _ZakupkiAdapter())
 
 
 def _is_anubis_challenge(response) -> bool:
@@ -102,6 +113,11 @@ def parse_by_titles(url: str, titles: list[str]) -> list[str]:
     """Загружает страницу один раз и возвращает значения в порядке заголовков."""
     try:
         response = _fetch_page(url)
+    except requests.exceptions.SSLError as e:
+        raise RuntimeError(
+            f"Ошибка TLS при подключении к {urlsplit(url).hostname}. "
+            f"Книга оставлена в input для повторной обработки. {e}"
+        ) from e
     except (requests.RequestException, ValueError, KeyError) as e:
         print(f"Ошибка при загрузке страницы: {e}", file=sys.stderr)
         return ["Ошибка"] * len(titles)

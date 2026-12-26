@@ -17,8 +17,7 @@ def app_module(tmp_path, monkeypatch):
     (tmp_path / "config.toml").write_text(
         '[settings]\n'
         'debug = false\n'
-        'sleep_time = 5\n'
-        'title = ["Способ закупки"]\n',
+        'sleep_time = 5\n',
         encoding="utf-8",
     )
     monkeypatch.chdir(tmp_path)

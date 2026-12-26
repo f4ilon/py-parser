@@ -1,6 +1,40 @@
+import hashlib
+from pathlib import Path
+import ssl
+
 import requests
 
 import parser as parser_module
+
+
+def test_zakupki_ca_is_used_only_on_exact_https_origin(monkeypatch):
+    verification = []
+
+    def fake_send(self, request, **kwargs):
+        verification.append(kwargs["verify"])
+        response = requests.Response()
+        response.status_code = 200
+        response._content = b"ok"
+        return response
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", fake_send)
+    with monkeypatch.context() as context:
+        context.setattr(parser_module._session, "trust_env", False)
+        for url in (
+            "https://zakupki.gov.ru/card",
+            "https://zakupki.gov.ru:443/another",
+            "https://zakupki.gov.ru.example.test/",
+            "https://example.test/",
+        ):
+            parser_module._session.get(url)
+    ca_file = Path(parser_module.__file__).with_name("russian_trusted_root_ca.pem")
+    assert verification == [str(ca_file), str(ca_file), True, True]
+    pem = ca_file.read_text(encoding="ascii")
+    assert pem.count("-----BEGIN CERTIFICATE-----") == 1
+    der = ssl.PEM_cert_to_DER_cert(pem)
+    assert hashlib.sha256(der).hexdigest() == (
+        "d26d2d0231b7c39f92cc738512ba54103519e4405d68b5bd703e9788ca8ecf31"
+    )
 
 
 class FakeResponse:

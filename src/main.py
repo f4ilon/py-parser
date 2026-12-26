@@ -9,31 +9,24 @@ from tqdm import tqdm
 
 from fs import get_xlsx, move_to_output
 from parser import parse_by_titles
-from xlsx import is_blank, pending_urls, save_workbook
+from xlsx import pending_urls, save_workbook
 
 
-def load_settings() -> tuple[list[str], float]:
+def load_delay() -> float:
     with open("config.toml", "rb") as f:
         settings = tomllib.load(f).get("settings")
     if not isinstance(settings, dict):
         raise ValueError("Отсутствует раздел [settings]")
 
-    titles = settings.get("title")
-    if isinstance(titles, str):
-        titles = [titles]
-    if not isinstance(titles, list) or not titles or not all(
-        isinstance(title, str) and title.strip() for title in titles
-    ):
-        raise ValueError("title должен содержать один или несколько непустых заголовков")
-
     delay = settings.get("sleep_time")
     if type(delay) not in (int, float) or not math.isfinite(delay) or delay < 0:
         raise ValueError("sleep_time должен быть неотрицательным числом")
-    return titles, delay
+    return delay
 
 
-def parse(input_file: Path, settings: tuple[list[str], float] | None = None) -> Path:
-    titles, delay = settings if settings is not None else load_settings()
+def parse(input_file: Path, delay: float | None = None) -> Path:
+    if delay is None:
+        delay = load_delay()
     wb = load_workbook(input_file)
     errors = 0
     try:
@@ -42,16 +35,15 @@ def parse(input_file: Path, settings: tuple[list[str], float] | None = None) -> 
         if not urls:
             print(f"Файл {input_file.name} уже обработан")
         else:
-            for row, col, url in tqdm(urls, desc=f"Обработка файла {input_file.name}", unit="URL"):
-                values = parse_by_titles(url, titles)
-                for offset, value in enumerate(values, start=1):
-                    cell = ws.cell(row, col + offset)
-                    if is_blank(cell.value):
-                        # Текст со страницы может начинаться с "=".
-                        cell.value = value
-                        cell.data_type = "s"
-                        if value == "Ошибка":
-                            errors += 1
+            for link, fields in tqdm(urls, desc=f"Обработка файла {input_file.name}", unit="URL"):
+                values = parse_by_titles(link.value.strip(), list(fields.values()))
+                for col, value in zip(fields, values, strict=True):
+                    cell = ws.cell(link.row, col)
+                    # Текст со страницы может начинаться с "=".
+                    cell.value = value
+                    cell.data_type = "s"
+                    if value == "Ошибка":
+                        errors += 1
                 save_workbook(wb, input_file)
                 time.sleep(delay)
     finally:
@@ -64,7 +56,7 @@ def parse(input_file: Path, settings: tuple[list[str], float] | None = None) -> 
 
 def main() -> int:
     try:
-        settings = load_settings()
+        delay = load_delay()
     except (OSError, ValueError) as error:
         print(f"Ошибка в config.toml — {error}", file=sys.stderr)
         return 1
@@ -82,7 +74,7 @@ def main() -> int:
     failures = 0
     for file in queue:
         try:
-            result = parse(file, settings)
+            result = parse(file, delay)
             print(f"Сохранено в {result}")
         except Exception as error:
             failures += 1

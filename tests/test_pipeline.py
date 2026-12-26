@@ -2,6 +2,7 @@ import shutil
 from pathlib import Path
 
 import pytest
+import requests
 from openpyxl import Workbook, load_workbook
 
 import parser as parser_module
@@ -29,8 +30,11 @@ def make_expected_values():
 
     for row in range(2, ws.max_row + 1):
         url = ws.cell(row=row, column=2).value
-        methods = ["Электронный аукцион", "Закупка у единственного поставщика"]
-        expected[url] = methods[row % len(methods)]
+        expected[url] = {
+            "Цена договора": f"{row} 000 ₽",
+            "Заключение договора": f"{row:02}.01.2026",
+            "Срок исполнения": "31.12.2026",
+        }
 
     return expected
 
@@ -58,7 +62,10 @@ def test_pipeline_processes_test_data_and_moves_result(app_module, tmp_path, mon
 
     def fake_get(url, *args, **kwargs):
         requests_urls.append(url)
-        return FakeResponse(make_html(expected[url]))
+        return FakeResponse("".join(
+            f"<div>{title}</div><div>{value}</div>"
+            for title, value in expected[url].items()
+        ))
 
     monkeypatch.setattr(parser_module._session, "get", fake_get)
     monkeypatch.setattr(app_module.time, "sleep", lambda seconds: sleeps.append(seconds))
@@ -76,9 +83,11 @@ def test_pipeline_processes_test_data_and_moves_result(app_module, tmp_path, mon
     urls = [ws.cell(row=row, column=2).value for row in range(2, 12)]
     assert urls == list(expected)
 
+    headers = next(load_workbook(TEST_DATA).active.values)
+    assert next(ws.values) == headers
     for row, url in enumerate(expected, start=2):
         assert ws.cell(row=row, column=2).value == url
-        assert ws.cell(row=row, column=3).value == expected[url]
+        assert dict(zip(headers[2:], (c.value for c in ws[row][2:]), strict=True)) == expected[url]
 
     assert len(requests_urls) == len(expected)
     assert sleeps == [5] * len(expected)
@@ -95,7 +104,8 @@ def test_pipeline_moves_already_processed_file_without_requests(
     wb = load_workbook(input_file)
     ws = wb.active
     for row in range(2, ws.max_row + 1):
-        ws.cell(row=row, column=3).value = "Электронный аукцион"
+        for col in range(3, 6):
+            ws.cell(row=row, column=col).value = "Готово"
     wb.save(input_file)
 
     requests_urls = []
@@ -117,6 +127,8 @@ def test_pipeline_only_processes_pending_urls(app_module, tmp_path, monkeypatch)
     source = tmp_path / "sparse.xlsx"
     wb = Workbook()
     ws = wb.active
+    ws["G1"] = " URL "
+    ws["H1"] = TITLE
     ws["G2"] = " https://example.test/first "
     ws["G4"] = "Итого"
     ws["G5"] = "https://example.test/done"
@@ -147,11 +159,12 @@ def test_pipeline_reads_all_titles_once_and_preserves_existing_cells(
     app_module, tmp_path, monkeypatch
 ):
     (tmp_path / "config.toml").write_text(
-        '[settings]\nsleep_time = 0\ntitle = ["Цена договора", "Дата", "Срок исполнения", "Примечание"]',
+        '[settings]\nsleep_time = 0\ntitle = ["Устаревшее поле"]',
         encoding="utf-8",
     )
     source = tmp_path / "contracts.xlsx"
     wb = Workbook()
+    wb.active.append(["url", "Цена договора", "Дата", "Срок исполнения", "Примечание"])
     wb.active.append(["https://example.test", None, None, None, "Моя заметка"])
     wb.save(source)
     html = (
@@ -170,7 +183,7 @@ def test_pipeline_reads_all_titles_once_and_preserves_existing_cells(
     app_module.parse(source)
     assert calls == ["https://example.test"]
     ws = load_workbook(tmp_path / "output" / source.name).active
-    assert list(ws.values) == [
+    assert list(ws.values)[1:] == [
         ("https://example.test", "208 656,00 ₽", "Ошибка", "01.01.2026 — 31.12.2026", "Моя заметка")
     ]
 
@@ -184,6 +197,7 @@ def test_queue_keeps_broken_file_and_avoids_overwriting_output(app_module, tmp_p
     previous.parent.mkdir()
     previous.write_bytes(b"old")
     wb = Workbook()
+    wb.active.append(["url", TITLE])
     wb.active.append(["https://example.test"])
     wb.save(folder / "b.xlsx")
     monkeypatch.setattr(parser_module._session, "get", lambda *a, **kw: FakeResponse(make_html("=1+1")))
@@ -192,29 +206,29 @@ def test_queue_keeps_broken_file_and_avoids_overwriting_output(app_module, tmp_p
     assert app_module.main() == 1
     assert list(folder.iterdir()) == [broken]
     assert previous.read_bytes() == b"old"
-    value = load_workbook(previous.with_name("b (1).xlsx")).active["B1"]
+    value = load_workbook(previous.with_name("b (1).xlsx")).active["B2"]
     assert value.value == "=1+1"
     assert value.data_type == "s"
 
 
-@pytest.mark.parametrize("setting", ['title = []', 'title = [" "]', 'sleep_time = -1', 'sleep_time = nan'])
+@pytest.mark.parametrize("setting", ["sleep_time = false", "sleep_time = -1", "sleep_time = nan"])
 def test_invalid_settings_rejected_before_processing(app_module, tmp_path, setting):
-    other = "sleep_time = 0" if setting.startswith("title") else 'title = "Цена"'
-    (tmp_path / "config.toml").write_text(f"[settings]\n{other}\n{setting}", encoding="utf-8")
+    (tmp_path / "config.toml").write_text(f"[settings]\n{setting}", encoding="utf-8")
     assert app_module.main() == 1
     assert not (tmp_path / "output").exists()
 
 
-def test_single_title_setting(app_module, tmp_path):
+def test_delay_without_title_setting(app_module, tmp_path):
     (tmp_path / "config.toml").write_text(
-        '[settings]\nsleep_time = 0.5\ntitle = "Цена"', encoding="utf-8"
+        '[settings]\nsleep_time = 0.5', encoding="utf-8"
     )
-    assert app_module.load_settings() == (["Цена"], 0.5)
+    assert app_module.load_delay() == 0.5
 
 
 def test_restart_after_interruption_skips_completed_rows(app_module, tmp_path, monkeypatch):
     source = tmp_path / "restart.xlsx"
     wb = Workbook()
+    wb.active.append(["url", TITLE])
     urls = ["https://example.test/1", "https://example.test/2"]
     for url in urls:
         wb.active.append([url])
@@ -232,9 +246,80 @@ def test_restart_after_interruption_skips_completed_rows(app_module, tmp_path, m
     with pytest.raises(KeyboardInterrupt):
         app_module.parse(source)
     ws = load_workbook(source).active
-    assert ws["B1"].value == "Аукцион"
-    assert ws["B2"].value is None
+    assert ws["B2"].value == "Аукцион"
+    assert ws["B3"].value is None
 
     result = app_module.parse(source)
     assert calls == [urls[0], urls[1], urls[1]]
-    assert load_workbook(result).active["B2"].value == "Аукцион"
+    assert load_workbook(result).active["B3"].value == "Аукцион"
+
+
+def test_tls_failure_keeps_file_for_retry(app_module, tmp_path, monkeypatch, capsys):
+    folder = tmp_path / "input"
+    folder.mkdir()
+    path = folder / "test-data.xlsx"
+    shutil.copyfile(TEST_DATA, path)
+    calls = []
+
+    def fail_tls(url, **kwargs):
+        calls.append(url)
+        raise requests.exceptions.SSLError("CERTIFICATE_VERIFY_FAILED")
+
+    monkeypatch.setattr(parser_module._session, "get", fail_tls)
+    monkeypatch.setattr(app_module.time, "sleep", lambda _: pytest.fail("unexpected delay"))
+    assert app_module.main() == 1
+    assert len(calls) == 1
+    assert "Ошибка TLS" in capsys.readouterr().err
+    assert path.read_bytes() == TEST_DATA.read_bytes()
+    assert not (tmp_path / "output" / path.name).exists()
+
+
+def test_queue_reads_each_header_and_only_requests_missing_fields(app_module, tmp_path, monkeypatch):
+    folder = tmp_path / "input"
+    folder.mkdir()
+    first = Workbook()
+    first.active.append(["Отчёт за год"])
+    first.active.append(["Сайт", "ID", "Url", "Цена", None, "  Срок  ", "Дата"])
+    first.active.append(["https://other.test", 5, "https://example.test/1", 0, "Заметка"])
+    first.save(folder / "a.xlsx")
+    second = Workbook()
+    second.active.append(["url", "Дата", "Цена"])
+    second.active.append(["https://example.test/2"])
+    second.save(folder / "b.xlsx")
+    calls = []
+
+    def fake_parse(url, fields):
+        calls.append((url, fields))
+        return [f"Значение {field}" for field in fields]
+
+    monkeypatch.setattr(app_module, "parse_by_titles", fake_parse)
+    monkeypatch.setattr(app_module.time, "sleep", lambda _: None)
+    assert app_module.main() == 0
+    assert calls == [
+        ("https://example.test/1", ["Срок", "Дата"]),
+        ("https://example.test/2", ["Дата", "Цена"]),
+    ]
+    assert list(load_workbook("output/a.xlsx").active.values)[2] == (
+        "https://other.test", 5, "https://example.test/1", 0, "Заметка", "Значение Срок", "Значение Дата"
+    )
+    assert list(load_workbook("output/b.xlsx").active.values)[1] == (
+        "https://example.test/2", "Значение Дата", "Значение Цена"
+    )
+
+
+@pytest.mark.parametrize("headers", [
+    ["ID", "Ссылка", "Цена"], ["ID", "url"], ["url", "  "], ["url", 123], ["URL", "url", "Цена"]
+])
+def test_invalid_headers_leave_file_in_input(app_module, tmp_path, monkeypatch, headers):
+    folder = tmp_path / "input"
+    folder.mkdir()
+    path = folder / "invalid.xlsx"
+    wb = Workbook()
+    wb.active.append(headers)
+    wb.active.append(["https://example.test", "https://another.test"])
+    wb.save(path)
+    original = path.read_bytes()
+    monkeypatch.setattr(app_module, "parse_by_titles", lambda *_: pytest.fail("unexpected request"))
+    assert app_module.main() == 1
+    assert path.read_bytes() == original
+    assert not (tmp_path / "output" / path.name).exists()
