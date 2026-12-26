@@ -84,6 +84,32 @@ def test_parse_by_title_returns_error_when_title_is_missing(monkeypatch):
     assert parser_module.parse_by_title("https://example.test", "Цена договора") == "Ошибка"
 
 
+def test_parse_by_titles_handles_empty_values_and_reordered_titles(monkeypatch):
+    html = (
+        "<div>Цена</div><div>  </div>"
+        "<span>Дата</span><span>01.01.2026</span>"
+        "<div>Срок</div>"
+    )
+    monkeypatch.setattr(parser_module._session, "get", lambda *a, **kw: FakeResponse(html))
+    assert parser_module.parse_by_titles(
+        "https://example.test", ["Срок", "Дата", "Цена", "Дата"]
+    ) == ["Ошибка", "01.01.2026", "Ошибка", "01.01.2026"]
+
+
+def test_failed_request_returns_one_error_per_title(monkeypatch):
+    calls = []
+
+    def fake_get(url, **kwargs):
+        calls.append(url)
+        raise requests.Timeout()
+
+    monkeypatch.setattr(parser_module._session, "get", fake_get)
+    assert parser_module.parse_by_titles("https://example.test", ["Цена", "Дата"]) == [
+        "Ошибка", "Ошибка"
+    ]
+    assert calls == ["https://example.test"]
+
+
 def test_parse_by_title_passes_anubis_challenge(monkeypatch):
     challenge_html = (
         "<html><head>"

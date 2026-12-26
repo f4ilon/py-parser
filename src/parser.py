@@ -7,10 +7,6 @@ import time
 from urllib.parse import urlsplit
 
 import requests
-import urllib3
-
-
-urllib3.disable_warnings()
 
 
 headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'}
@@ -82,13 +78,12 @@ def _solve_anubis_challenge(challenge_html: str, url: str, session):
             "elapsedTime": elapsed_ms,
         },
         headers=headers,
-        verify=False,
         timeout=30,
     )
 
 
 def _fetch_page(url: str):
-    response = _session.get(url, headers=headers, verify=False, timeout=15)
+    response = _session.get(url, headers=headers, timeout=15)
     response.raise_for_status()
 
     if _is_anubis_challenge(response):
@@ -99,47 +94,49 @@ def _fetch_page(url: str):
     return response
 
 
-def _find_title_element(soup, text_title: str):
-    target_text = text_title.strip()
-    for tag in soup.find_all(["div", "span"]):
-        if tag.string is not None and tag.string.strip() == target_text:
-            return tag
-    return None
+def _normalize(text: str) -> str:
+    return " ".join(text.split())
 
 
-def parse_by_title(url: str, text_title: str):
-    """
-    Парсит страницу, находит элемент с текстом заголовка (div или span)
-    и берёт текст следующего за ним элемента.
-    
-    Args:
-        url: URL страницы для парсинга
-        text_title: Текст заголовка для поиска
-        
-    Returns:
-        Найденное значение или Ошибка
-    """
-
+def parse_by_titles(url: str, titles: list[str]) -> list[str]:
+    """Загружает страницу один раз и возвращает значения в порядке заголовков."""
     try:
         response = _fetch_page(url)
     except (requests.RequestException, ValueError, KeyError) as e:
         print(f"Ошибка при загрузке страницы: {e}", file=sys.stderr)
-        return 'Ошибка'
-    
-    soup = BeautifulSoup(response.text, 'html.parser')
+        return ["Ошибка"] * len(titles)
 
-    title = _find_title_element(soup, text_title)
+    soup = BeautifulSoup(response.text, "html.parser")
+    keys = [_normalize(title) for title in titles]
+    missing = set(keys)
+    values = {}
+    for tag in soup.find_all(["div", "span"]):
+        key = _normalize(tag.get_text())
+        if key not in missing:
+            continue
+        target = tag.find_next_sibling()
+        if target is None:
+            continue
+        value = _normalize(target.get_text())
+        if value:
+            values[key] = value
+            missing.remove(key)
+            if not missing:
+                break
 
-    try:
-        target = title.find_next_sibling()
-        result = target.text.lstrip().rstrip()
-    except Exception as e:
-        print(f"Ошибка при работе со страницой: {e}", file=sys.stderr)
-        return 'Ошибка'
-    
-    return result
+    if missing:
+        print(f"Не найдены значения для {url} — {', '.join(sorted(missing))}", file=sys.stderr)
+    return [values.get(key, "Ошибка") for key in keys]
 
 
-if __name__ == '__main__':
-    print(parse_by_title('https://zakupki.gov.ru/epz/order/notice/notice223/common-info.html?noticeGuid=a673684b-9665-4fce-b483-b050ed4638d8&regNumber=32616128360', 'Реестровый номер извещения'))
-    print(parse_by_title('https://zakupki.gov.ru/epz/order/notice/notice223/common-info.html?noticeGuid=a673684b-9665-4fce-b483-b050ed4638d8&regNumber=32616128360', 'Способ осуществления закупки'))
+def parse_by_title(url: str, text_title: str) -> str:
+    return parse_by_titles(url, [text_title])[0]
+
+
+if __name__ == "__main__":
+    example_url = (
+        "https://zakupki.gov.ru/epz/order/notice/notice223/common-info.html"
+        "?noticeGuid=a673684b-9665-4fce-b483-b050ed4638d8&regNumber=32616128360"
+    )
+    fields = ["Реестровый номер извещения", "Способ осуществления закупки"]
+    print(*parse_by_titles(example_url, fields), sep="\n")

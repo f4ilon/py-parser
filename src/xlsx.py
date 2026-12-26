@@ -1,46 +1,71 @@
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
 from openpyxl import load_workbook
 
 
-def xlsx_info(input_file: str):
+def is_blank(value) -> bool:
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+def _is_url(value) -> bool:
+    return isinstance(value, str) and value.strip().startswith("https://")
+
+
+def _first_url(ws):
+    for row in ws.iter_rows():
+        for cell in row:
+            if _is_url(cell.value):
+                return cell
+    return None
+
+
+def pending_urls(ws):
+    """Ищем столбец по первой ссылке, даже если эта строка уже обработана."""
+    first = _first_url(ws)
+    if first is None:
+        return
+    col = first.column
+    for link, result in ws.iter_rows(min_row=first.row, min_col=col, max_col=col + 1):
+        if _is_url(link.value) and is_blank(result.value):
+            yield link.row, col, link.value.strip()
+
+
+def save_workbook(wb, path: Path):
+    """Заменяем исходный файл только после успешной записи всей книги."""
+    with NamedTemporaryFile(dir=path.parent, prefix="~$", suffix=".xlsx", delete=False) as tmp:
+        temp_path = Path(tmp.name)
+    try:
+        wb.save(temp_path)
+        temp_path.replace(path)
+    finally:
+        temp_path.unlink(missing_ok=True)
+
+
+def xlsx_info(input_file: str | Path):
     wb = load_workbook(input_file)
-    ws = wb.active
+    try:
+        urls = list(pending_urls(wb.active))
+        if not urls:
+            return [[0, 0], 0]
+        row, col, _ = urls[0]
+        return [[row, col], len(urls)]
+    finally:
+        wb.close()
 
 
-    row_count = 0
-    for row in range(1, ws.max_row + 1):
-        cell_value = ws.cell(row=row, column=1).value
-        if cell_value is not None and str(cell_value).strip():
-            row_count += 1
-
-
-    start_row = 0
-    urls_col = 0
-    for col in range(1, row_count + 1):
-        for row in range(1, row_count + 1):
-            cell_url = ws.cell(row=row, column=col).value
-            cell_value = ws.cell(row=row, column=col+1).value
-            if isinstance(cell_url, str) and cell_url.startswith('https://') and not cell_value:
-                start_row = row
-                urls_col = col
-                break
-
-    if start_row == 0:
-        return [[start_row, urls_col], 0]
-
-    return [[start_row, urls_col], row_count-start_row + 1]
-
-
-def save_cell(input_file: str, cell: list[int, int], value: str):
+def save_cell(input_file: str | Path, cell: list[int], value: str):
     wb = load_workbook(input_file)
-    ws = wb.active
-    ws.cell(row=cell[0], column=cell[1] + 1).value = value
-    wb.save(input_file)
+    try:
+        wb.active.cell(row=cell[0], column=cell[1] + 1).value = value
+        save_workbook(wb, Path(input_file))
+    finally:
+        wb.close()
 
 
-def cell_value(input_file: str, cell: list[int, int]):
+def cell_value(input_file: str | Path, cell: list[int]):
     wb = load_workbook(input_file)
-    ws = wb.active
-
-    return ws.cell(row=cell[0], column=cell[1]).value
-
-
+    try:
+        return wb.active.cell(row=cell[0], column=cell[1]).value
+    finally:
+        wb.close()

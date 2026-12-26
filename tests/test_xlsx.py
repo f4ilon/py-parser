@@ -1,9 +1,10 @@
 import shutil
 from pathlib import Path
 
+import pytest
 from openpyxl import load_workbook
 
-from xlsx import cell_value, save_cell, xlsx_info
+from xlsx import cell_value, save_cell, save_workbook, xlsx_info
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -41,3 +42,19 @@ def test_cell_value_and_save_cell(tmp_path):
     wb = load_workbook(file_path)
     ws = wb.active
     assert ws.cell(row=2, column=3).value == "208 656,00 ₽"
+
+
+def test_failed_save_keeps_original_and_cleans_up(tmp_path, monkeypatch):
+    source = tmp_path / "input.xlsx"
+    shutil.copyfile(TEST_DATA, source)
+    wb = load_workbook(source)
+
+    def failed_save(path):
+        path.write_bytes(b"partial")
+        raise OSError("disk full")
+
+    monkeypatch.setattr(wb, "save", failed_save)
+    with pytest.raises(OSError, match="disk full"):
+        save_workbook(wb, source)
+    assert source.read_bytes() == TEST_DATA.read_bytes()
+    assert list(tmp_path.iterdir()) == [source]
