@@ -1,4 +1,3 @@
-from copy import copy
 import math
 from pathlib import Path
 import sys
@@ -10,7 +9,7 @@ from tqdm import tqdm
 
 from fs import get_xlsx, move_to_output
 from parser import parse_by_titles
-from xlsx import pending_urls, save_workbook
+from xlsx import pending_urls, save_workbook, write_result
 
 
 def load_delay() -> float:
@@ -38,15 +37,8 @@ def parse(input_file: Path, delay: float | None = None) -> Path:
         else:
             for link, fields in tqdm(urls, desc=f"Обработка файла {input_file.name}", unit="URL"):
                 values = parse_by_titles(link.value.strip(), list(fields.values()))
-                for col, value in zip(fields, values, strict=True):
-                    cell = ws.cell(link.row, col)
-                    # Текст со страницы может начинаться с "=".
-                    cell.value = value
-                    cell.data_type = "s"
-                    if "\n" in value:
-                        alignment = copy(cell.alignment)
-                        alignment.wrap_text = True
-                        cell.alignment = alignment
+                for (col, title), value in zip(fields.items(), values, strict=True):
+                    write_result(ws.cell(link.row, col), title, value)
                     if value == "Ошибка":
                         errors += 1
                 save_workbook(wb, input_file)

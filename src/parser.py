@@ -1,4 +1,3 @@
-from bs4 import BeautifulSoup
 import hashlib
 import json
 from pathlib import Path
@@ -8,6 +7,8 @@ import time
 from urllib.parse import urlsplit
 
 import requests
+
+from zakupki import extract_fields
 
 
 class _ZakupkiAdapter(requests.adapters.HTTPAdapter):
@@ -105,63 +106,6 @@ def _fetch_page(url: str):
     return response
 
 
-def _normalize(text: str) -> str:
-    return " ".join(text.split())
-
-
-DOCUMENT_FIELDS = {
-    "наименование документа",
-    "наименование протокола закупки",
-    "дата документа",
-    "номер документа",
-}
-
-
-def _table_columns(soup, requested: set[str]) -> dict[str, str]:
-    """Читаем столбцы таблиц ЕИС по позиции заголовка в строке."""
-    columns = {}
-    document_fields = requested & DOCUMENT_FIELDS
-    if document_fields:
-        for heading in soup.select("h2.blockInfo__title"):
-            if _normalize(heading.get_text()).casefold() != "основание для заключения договора":
-                continue
-            section = heading.find_next_sibling()
-            if section and _normalize(section.get_text(" ")).casefold() == "сведения отсутствуют":
-                columns.update(dict.fromkeys(document_fields, "Сведения отсутствуют"))
-            break
-
-    for header in soup.select(".header-grey-light > .row"):
-        labels = [
-            _normalize(cell.get_text(" ")).casefold()
-            for cell in header.find_all("div", recursive=False)
-        ]
-        selected = {
-            i: label for i, label in enumerate(labels)
-            if label in requested and label not in columns
-        }
-        if not selected:
-            continue
-
-        rows = []
-        for row in header.parent.find_next_siblings():
-            if "row" not in row.get("class", []):
-                break
-            cells = row.find_all("div", class_="table_info", recursive=False)
-            if not cells:
-                break
-            rows.append(cells)
-
-        # Не смещаем значения соседних полей при нарушенной разметке.
-        if not rows or any(len(row) != len(labels) for row in rows):
-            columns.update(dict.fromkeys(selected.values(), "Ошибка"))
-            continue
-        for index, label in selected.items():
-            columns[label] = "\n".join(
-                _normalize(row[index].get_text(" ")) or "—" for row in rows
-            )
-    return columns
-
-
 def parse_by_titles(url: str, titles: list[str]) -> list[str]:
     """Загружает страницу один раз и возвращает значения в порядке заголовков."""
     try:
@@ -175,29 +119,11 @@ def parse_by_titles(url: str, titles: list[str]) -> list[str]:
         print(f"Ошибка при загрузке страницы: {e}", file=sys.stderr)
         return ["Ошибка"] * len(titles)
 
-    soup = BeautifulSoup(response.text, "html.parser")
-    keys = [_normalize(title).casefold() for title in titles]
-    values = _table_columns(soup, set(keys))
-    missing = set(keys) - values.keys()
-    if not missing:
-        return [values[key] for key in keys]
-    for tag in soup.find_all(["div", "span"]):
-        key = _normalize(tag.get_text()).casefold()
-        if key not in missing:
-            continue
-        target = tag.find_next_sibling()
-        if target is None:
-            continue
-        value = _normalize(target.get_text())
-        if value:
-            values[key] = value
-            missing.remove(key)
-            if not missing:
-                break
-
+    results = extract_fields(response.text, titles)
+    missing = [title for title, value in zip(titles, results) if value == "Ошибка"]
     if missing:
-        print(f"Не найдены значения для {url} — {', '.join(sorted(missing))}", file=sys.stderr)
-    return [values.get(key, "Ошибка") for key in keys]
+        print(f"Не найдены значения для {url} — {', '.join(missing)}", file=sys.stderr)
+    return results
 
 
 def parse_by_title(url: str, text_title: str) -> str:

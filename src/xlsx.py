@@ -1,7 +1,45 @@
+from copy import copy
+from datetime import datetime
+from decimal import Decimal
 from pathlib import Path
+import re
 from tempfile import NamedTemporaryFile
 
 from openpyxl import load_workbook
+
+from zakupki import field_key
+
+
+def write_result(cell, title: str, value: str):
+    """Записываем цены и даты как значения Excel, а идентификаторы без округления."""
+    key = field_key(title)
+    if key in {"цена договора", "начальная цена"}:
+        amount = value.replace(" ", "")
+        if re.fullmatch(r"[0-9]{1,13}(?:,[0-9]{1,2})?₽", amount):
+            cell.value = Decimal(amount[:-1].replace(",", "."))
+            cell.number_format = '#,##0.00 "₽"'
+            return
+    if key.startswith("дата ") or key in {"размещено", "обновлено", "заключение договора"}:
+        try:
+            date = datetime.strptime(value, "%d.%m.%Y").date()
+        except ValueError:
+            pass  # Даты со временем, часовым поясом или несколькими строками остаются текстом.
+        else:
+            cell.value = date
+            cell.number_format = "dd.mm.yyyy"
+            return
+    if key in {"номер договора", "версия сведений"} and re.fullmatch(r"0|[1-9][0-9]{0,14}", value):
+        cell.value = int(value)
+        cell.number_format = "0"
+        return
+
+    # Не даём Excel интерпретировать текст сайта как формулу.
+    cell.value = value
+    cell.data_type = "s"
+    if "\n" in value:
+        alignment = copy(cell.alignment)
+        alignment.wrap_text = True
+        cell.alignment = alignment
 
 
 def is_blank(value) -> bool:

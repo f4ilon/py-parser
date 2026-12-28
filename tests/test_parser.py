@@ -120,9 +120,9 @@ def test_parse_by_title_returns_error_when_title_is_missing(monkeypatch):
 
 def test_parse_by_titles_handles_empty_values_and_reordered_titles(monkeypatch):
     html = (
-        "<div>Цена</div><div>  </div>"
-        "<span>Дата</span><span>01.01.2026</span>"
-        "<div>Срок</div>"
+        '<div class="common-text__title">Цена</div><div class="common-text__value">  </div>'
+        '<span class="section__title">Дата</span><span class="section__info">01.01.2026</span>'
+        '<div class="common-text__title">Срок</div>'
     )
     monkeypatch.setattr(parser_module._session, "get", lambda *a, **kw: FakeResponse(html))
     assert parser_module.parse_by_titles(
@@ -194,7 +194,8 @@ def test_document_rows_stay_aligned_and_do_not_include_other_tables(monkeypatch)
 
 
 def test_empty_document_table_does_not_return_neighboring_header(monkeypatch):
-    html = "<section>" + DOCUMENT_HEADER + "</section><div>Цена</div><div>100 ₽</div>"
+    html = ("<section>" + DOCUMENT_HEADER + "</section>"
+            '<div class="price-block__title">Цена</div><div class="price-block__value">100 ₽</div>')
     monkeypatch.setattr(parser_module, "_fetch_page", lambda url: FakeResponse(html))
     assert parser_module.parse_by_titles(
         "https://example.test", ["Наименование документа", "Цена"]
@@ -207,7 +208,7 @@ def test_missing_documents_message_is_scoped_to_the_correct_section(monkeypatch)
     <div class="blockInfo__section"><section class="blockInfo__section section">
       <span class="section__title">Сведения отсутствуют</span>
     </section></div>
-    <span>Цена договора</span><span>100 ₽</span>
+    <div class="rightBlock__tittle">Цена договора</div><div class="rightBlock__price">100 ₽</div>
     """
     monkeypatch.setattr(parser_module, "_fetch_page", lambda url: FakeResponse(html))
     fields = ["Наименование документа", "Наименование протокола закупки",

@@ -1,3 +1,4 @@
+from datetime import datetime
 import shutil
 from pathlib import Path
 
@@ -67,7 +68,10 @@ def test_pipeline_processes_test_data_and_moves_result(app_module, tmp_path, mon
     def fake_get(url, *args, **kwargs):
         requests_urls.append(url)
         fields = list(expected[url].items())
-        ordinary = "".join(f"<div>{k}</div><div>{v}</div>" for k, v in fields[:3])
+        ordinary = "".join(
+            f'<div class="rightBlock__tittle">{k}</div><div class="rightBlock__text">{v}</div>'
+            for k, v in fields[:3]
+        )
         labels = "".join(f"<div>{k}</div>" for k, _ in fields[3:])
         cells = "".join(
             f'<div class="table_info">{v if v != "—" else ""}</div>'
@@ -99,7 +103,12 @@ def test_pipeline_processes_test_data_and_moves_result(app_module, tmp_path, mon
     assert next(ws.values) == headers
     for row, url in enumerate(expected, start=2):
         assert ws.cell(row=row, column=2).value == url
-        assert dict(zip(headers[2:], (c.value for c in ws[row][2:]), strict=True)) == expected[url]
+        saved = dict(zip(headers[2:], (c.value for c in ws[row][2:]), strict=True))
+        assert saved == {
+            **expected[url],
+            "Цена договора": row * 1000,
+            "Заключение договора": datetime(2026, 1, row),
+        }
 
     assert len(requests_urls) == len(expected)
     assert sleeps == [5] * len(expected)
@@ -204,9 +213,11 @@ def test_pipeline_reads_all_titles_once_and_preserves_existing_cells(
     wb.active.append(["https://example.test", None, None, None, "Моя заметка"])
     wb.save(source)
     html = (
-        "<div>Цена&nbsp;договора</div><div>208&nbsp;656,00 ₽</div>"
-        "<span>Срок <b>исполнения</b></span><span>01.01.2026\n  —  31.12.2026</span>"
-        "<div>Примечание</div><div>С сайта</div>"
+        '<div class="rightBlock__tittle">Цена&nbsp;договора</div>'
+        '<div class="rightBlock__price">208&nbsp;656,00 ₽</div>'
+        '<span class="section__title">Срок <b>исполнения</b></span>'
+        '<span class="section__info">01.01.2026\n  —  31.12.2026</span>'
+        '<div class="common-text__title">Примечание</div><div class="common-text__value">С сайта</div>'
     )
     calls = []
 
@@ -220,7 +231,7 @@ def test_pipeline_reads_all_titles_once_and_preserves_existing_cells(
     assert calls == ["https://example.test"]
     ws = load_workbook(tmp_path / "output" / source.name).active
     assert list(ws.values)[1:] == [
-        ("https://example.test", "208 656,00 ₽", "Ошибка", "01.01.2026 — 31.12.2026", "Моя заметка")
+        ("https://example.test", 208656, "Ошибка", "01.01.2026 — 31.12.2026", "Моя заметка")
     ]
 
 
