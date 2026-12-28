@@ -2,7 +2,7 @@
 from PyInstaller.utils.hooks import collect_submodules
 from PyInstaller.utils.hooks import collect_all
 
-datas = [('src/russian_trusted_root_ca.pem', '.')]
+datas = [('src/russian_trusted_root_ca.pem', '.'), ('docs/fields.md', 'docs')]
 binaries = []
 hiddenimports = []
 hiddenimports += collect_submodules('bs4')

@@ -9,6 +9,8 @@ dist
 # ParserFiles
 *.xlsx
 !test-data.xlsx
+!examples/contract.xlsx
+!examples/notice-contracts.xlsx
 input/
 output/
 config.toml

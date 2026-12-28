@@ -12,6 +12,56 @@ from parser import parse_by_titles
 from xlsx import pending_urls, save_workbook, write_result
 
 
+VERSION = "1.4.0"
+HELP = f"""pyParser {VERSION} — выгрузка данных ЕИС в Excel
+
+Быстрый старт
+  1. Распакуйте ZIP и откройте папку с pyParser.exe и config.toml.
+  2. Скопируйте examples/contract.xlsx или examples/notice-contracts.xlsx
+     в папку input. Создайте её, если запускаете программу впервые.
+  3. На активном листе под заголовком url укажите полный адрес https://...
+     Справа от url оставьте только нужные заголовки. Закройте книгу.
+  4. Запустите pyParser.exe без параметров. Готовая книга появится в output.
+
+Как выбрать поля
+  Карточка договора          Номер договора, Цена договора, ИНН, Договор
+  Сведения о договорах       Договор, Ссылки на договоры
+  Основание для заключения   Наименование документа, Дата документа
+
+Каждое название пишите в своей ячейке. На вкладке «Сведения о договорах»
+несколько договоров попадут в одну ячейку через | в порядке на странице.
+Чтобы обновить значение, очистите его и верните копию книги в input.
+Не работайте с единственным экземпляром важных данных. Программа сохраняет
+изменения после каждой строки, а затем перемещает книгу.
+
+Команды
+  pyParser.exe              Обработать книги из input
+  pyParser.exe --help       Показать эту справку (также -h или /?)
+  pyParser.exe --fields     Показать справочник полей
+  pyParser.exe --version    Показать версию
+
+Папки input и output и файл config.toml ищутся в текущей рабочей папке.
+Подробная инструкция и решение проблем приведены в README.md из ZIP."""
+
+
+def cli(args: list[str]) -> int:
+    if not args:
+        return main()
+    if args in (["--help"], ["-h"], ["/?"]):
+        print(HELP)
+    elif args == ["--version"]:
+        print(f"pyParser {VERSION}")
+    elif args == ["--fields"]:
+        root = Path(__file__).resolve().parent
+        if not getattr(sys, "frozen", False):
+            root = root.parent
+        print((root / "docs" / "fields.md").read_text(encoding="utf-8"))
+    else:
+        print("Неизвестные параметры. Для справки используйте --help.", file=sys.stderr)
+        return 2
+    return 0
+
+
 def load_delay() -> float:
     with open("config.toml", "rb") as f:
         settings = tomllib.load(f).get("settings")
@@ -65,6 +115,7 @@ def main() -> int:
         return 1
     if not queue:
         print("Нет файлов для обработки")
+        print("Поместите файл .xlsx в папку input. Справка — pyParser.exe --help")
         return 0
 
     print(f"Файлов в очереди — {len(queue)}")
@@ -85,8 +136,8 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    status = main()
-    if sys.stdin.isatty() and sys.stdout.isatty():
+    status = cli(sys.argv[1:])
+    if len(sys.argv) == 1 and sys.stdin.isatty() and sys.stdout.isatty():
         try:
             input("Нажмите Enter для выхода")
         except EOFError:
