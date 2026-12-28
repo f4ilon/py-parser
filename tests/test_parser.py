@@ -144,6 +144,81 @@ def test_failed_request_returns_one_error_per_title(monkeypatch):
     assert calls == ["https://example.test"]
 
 
+DOCUMENT_HEADER = """
+<div class="header-grey-light text-cap-micro text-uppercase">
+  <div class="row pt-3 pb-3 b-top b-bottom">
+    <div class="col-5">Наименование документа</div>
+    <div class="col-3">Наименование протокола закупки</div>
+    <div class="col-2">Дата документа</div>
+    <div class="col-2">Номер документа</div>
+  </div>
+</div>
+"""
+DOCUMENT_ROW = """
+<div class="row bt-4 pb-4 pt-4 text-base-mid b-bottom">
+  <div class="col-5 table_info">Протокол, составленный по результатам закупки</div>
+  <div class="col-3 table_info"> &nbsp; </div>
+  <div class="col-2 table_info">11.11.2025<span class="timeZoneName">(МСК+7)</span></div>
+  <div class="col-2 table_info"></div>
+</div>
+"""
+
+
+def test_document_table_preserves_empty_cells_and_excel_order(monkeypatch):
+    html = "<section>" + DOCUMENT_HEADER + DOCUMENT_ROW + "</section>"
+    monkeypatch.setattr(parser_module, "_fetch_page", lambda url: FakeResponse(html))
+    assert parser_module.parse_by_titles("https://example.test", [
+        "Дата документа", "Наименование документа", "НОМЕР ДОКУМЕНТА",
+        "Наименование протокола закупки", "Дата документа",
+    ]) == [
+        "11.11.2025 (МСК+7)", "Протокол, составленный по результатам закупки",
+        "—", "—", "11.11.2025 (МСК+7)",
+    ]
+
+
+def test_document_rows_stay_aligned_and_do_not_include_other_tables(monkeypatch):
+    second = """
+    <div class="row">
+      <div class="table_info"><a>Решение</a></div>
+      <div class="table_info">Итоговый протокол</div>
+      <div class="table_info">12.11.2025</div>
+      <div class="table_info">001</div>
+    </div>
+    """
+    html = "<section>" + DOCUMENT_HEADER + DOCUMENT_ROW + second + "</section>"
+    html += "<section>" + DOCUMENT_HEADER + second + "</section>"
+    monkeypatch.setattr(parser_module, "_fetch_page", lambda url: FakeResponse(html))
+    assert parser_module.parse_by_titles("https://example.test", [
+        "Номер документа", "Наименование протокола закупки", "Дата документа",
+    ]) == ["—\n001", "—\nИтоговый протокол", "11.11.2025 (МСК+7)\n12.11.2025"]
+
+
+def test_empty_document_table_does_not_return_neighboring_header(monkeypatch):
+    html = "<section>" + DOCUMENT_HEADER + "</section><div>Цена</div><div>100 ₽</div>"
+    monkeypatch.setattr(parser_module, "_fetch_page", lambda url: FakeResponse(html))
+    assert parser_module.parse_by_titles(
+        "https://example.test", ["Наименование документа", "Цена"]
+    ) == ["Ошибка", "100 ₽"]
+
+
+def test_missing_documents_message_is_scoped_to_the_correct_section(monkeypatch):
+    html = """
+    <h2 class="blockInfo__title">Основание для заключения договора</h2>
+    <div class="blockInfo__section"><section class="blockInfo__section section">
+      <span class="section__title">Сведения отсутствуют</span>
+    </section></div>
+    <span>Цена договора</span><span>100 ₽</span>
+    """
+    monkeypatch.setattr(parser_module, "_fetch_page", lambda url: FakeResponse(html))
+    fields = ["Наименование документа", "Наименование протокола закупки",
+              "Дата документа", "Номер документа", "Цена договора", "Другое"]
+    assert parser_module.parse_by_titles("https://example.test", fields) == (
+        ["Сведения отсутствуют"] * 4 + ["100 ₽", "Ошибка"]
+    )
+    html = html.replace("Основание для заключения договора", "Другой раздел")
+    assert parser_module.parse_by_title("https://example.test", "Дата документа") == "Ошибка"
+
+
 def test_parse_by_title_passes_anubis_challenge(monkeypatch):
     challenge_html = (
         "<html><head>"

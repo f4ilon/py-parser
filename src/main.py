@@ -1,3 +1,4 @@
+from copy import copy
 import math
 from pathlib import Path
 import sys
@@ -42,6 +43,10 @@ def parse(input_file: Path, delay: float | None = None) -> Path:
                     # Текст со страницы может начинаться с "=".
                     cell.value = value
                     cell.data_type = "s"
+                    if "\n" in value:
+                        alignment = copy(cell.alignment)
+                        alignment.wrap_text = True
+                        cell.alignment = alignment
                     if value == "Ошибка":
                         errors += 1
                 save_workbook(wb, input_file)

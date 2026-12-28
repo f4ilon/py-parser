@@ -34,6 +34,10 @@ def make_expected_values():
             "Цена договора": f"{row} 000 ₽",
             "Заключение договора": f"{row:02}.01.2026",
             "Срок исполнения": "31.12.2026",
+            "Наименование документа": "Протокол, составленный по результатам закупки",
+            "Наименование протокола закупки": "—",
+            "Дата документа": f"{row:02}.01.2026 (МСК+7)",
+            "Номер документа": f"№ {row}",
         }
 
     return expected
@@ -62,10 +66,18 @@ def test_pipeline_processes_test_data_and_moves_result(app_module, tmp_path, mon
 
     def fake_get(url, *args, **kwargs):
         requests_urls.append(url)
-        return FakeResponse("".join(
-            f"<div>{title}</div><div>{value}</div>"
-            for title, value in expected[url].items()
-        ))
+        fields = list(expected[url].items())
+        ordinary = "".join(f"<div>{k}</div><div>{v}</div>" for k, v in fields[:3])
+        labels = "".join(f"<div>{k}</div>" for k, _ in fields[3:])
+        cells = "".join(
+            f'<div class="table_info">{v if v != "—" else ""}</div>'
+            for _, v in fields[3:]
+        )
+        return FakeResponse(
+            ordinary
+            + f'<section><div class="header-grey-light"><div class="row">{labels}</div></div>'
+            + f'<div class="row">{cells}</div></section>'
+        )
 
     monkeypatch.setattr(parser_module._session, "get", fake_get)
     monkeypatch.setattr(app_module.time, "sleep", lambda seconds: sleeps.append(seconds))
@@ -104,7 +116,7 @@ def test_pipeline_moves_already_processed_file_without_requests(
     wb = load_workbook(input_file)
     ws = wb.active
     for row in range(2, ws.max_row + 1):
-        for col in range(3, 6):
+        for col in range(3, ws.max_column + 1):
             ws.cell(row=row, column=col).value = "Готово"
     wb.save(input_file)
 
@@ -121,6 +133,30 @@ def test_pipeline_moves_already_processed_file_without_requests(
     assert requests_urls == []
     assert (tmp_path / "output" / "test-data.xlsx").exists()
     assert not input_file.exists()
+
+
+def test_multiple_documents_share_one_excel_row(app_module, tmp_path, monkeypatch):
+    source = tmp_path / "documents.xlsx"
+    wb = Workbook()
+    wb.active.append(["url", "Номер документа", "Дата документа"])
+    wb.active.append(["https://example.test/card"])
+    wb.save(source)
+    html = """
+    <section>
+      <div class="header-grey-light"><div class="row">
+        <div>Дата документа</div><div>Номер документа</div>
+      </div></div>
+      <div class="row"><div class="table_info">11.11.2025</div><div class="table_info"></div></div>
+      <div class="row"><div class="table_info">12.11.2025</div><div class="table_info">002</div></div>
+    </section>
+    """
+    monkeypatch.setattr(parser_module, "_fetch_page", lambda url: FakeResponse(html))
+    result = app_module.parse(source, delay=0)
+    sheet = load_workbook(result).active
+    assert sheet.max_row == 2
+    assert sheet["B2"].value == "—\n002"
+    assert sheet["C2"].value == "11.11.2025\n12.11.2025"
+    assert sheet["B2"].alignment.wrap_text and sheet["C2"].alignment.wrap_text
 
 
 def test_pipeline_only_processes_pending_urls(app_module, tmp_path, monkeypatch):

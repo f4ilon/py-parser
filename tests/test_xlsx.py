@@ -22,7 +22,7 @@ def test_xlsx_info_returns_zero_when_file_is_fully_processed(tmp_path):
     wb = load_workbook(file_path)
     ws = wb.active
     for row in range(2, ws.max_row + 1):
-        for column in range(3, 6):
+        for column in range(3, ws.max_column + 1):
             ws.cell(row=row, column=column).value = "value"
     wb.save(file_path)
 
