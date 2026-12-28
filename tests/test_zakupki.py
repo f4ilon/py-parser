@@ -98,3 +98,55 @@ def test_arbitrary_gray_label_is_not_limited_to_a_list_of_names():
     </section>
     """
     assert extract_fields(html, ["Новое поле ЕИС", "Договор"]) == ["Да", "Ошибка"]
+
+
+FIRST = "62460225783260001160000"
+SECOND = "52460087269260002450000"
+
+
+def registry_path(number):
+    return f"/epz/contractfz223/search/results.html?searchString={number}&statuses=0,1,2,3"
+
+
+def test_notice_contracts_in_one_excel_cell(app_module, tmp_path, monkeypatch):
+    html = f"""
+    <a href="/epz/order/notice/notice223/contract-info.html">Договор</a>
+    <table><tbody>
+      <tr><td>
+        <a href="/contract/printForm/viewXml.html?contractRegistrationNumber=62460225783260001160001">
+          <img alt="Печать">
+        </a>
+        <a class="ml-3" href="{registry_path(FIRST).replace('&', '&amp;')}">
+          Договор №{FIRST}
+        </a>
+      </td><td>Действующая</td></tr>
+      <tr><td><a href="https://zakupki.gov.ru{registry_path(SECOND)}">Договор&nbsp;№ <b>{SECOND}</b></a></td></tr>
+      <tr><td><a href="{registry_path(FIRST)}">Договор №{FIRST}</a></td></tr>
+    </tbody></table>
+    """
+    source = tmp_path / "notice.xlsx"
+    url = "https://zakupki.gov.ru/epz/order/notice/notice223/contract-info.html?purchaseNoticeNumber=32616157957"
+    wb = Workbook()
+    wb.active.append(["url", "Договор", "Ссылки на договоры"])
+    wb.active.append([url])
+    wb.save(source)
+    calls = []
+
+    def fetch(page):
+        calls.append(page)
+        return SimpleNamespace(text=html)
+
+    monkeypatch.setattr(parser, "_fetch_page", fetch)
+    ws = load_workbook(app_module.parse(source, delay=0)).active
+    assert calls == [url]
+    assert ws.max_row == 2
+    assert ws["B2"].value == f"Договор №{FIRST}|Договор №{SECOND}"
+    assert ws["C2"].value == "|".join(
+        "https://zakupki.gov.ru" + registry_path(n) for n in (FIRST, SECOND)
+    )
+
+
+def test_notice_with_one_contract_or_no_registry_links():
+    html = f'<table><tr><td><a href="{registry_path(FIRST)}">Договор №{FIRST}</a></td></tr></table>'
+    assert extract_fields(html, ["ДОГОВОР"]) == [f"Договор №{FIRST}"]
+    assert extract_fields('<a href="/contract-info.html">Договор</a>', ["Договор"]) == ["Ошибка"]

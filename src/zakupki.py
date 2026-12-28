@@ -1,5 +1,8 @@
 """Извлечение полей из HTML карточек договоров и извещений ЕИС."""
 
+import re
+from urllib.parse import urljoin
+
 from bs4 import BeautifulSoup, Tag
 
 
@@ -39,15 +42,35 @@ def _value_after(label: Tag, value_classes: set[str]) -> str:
     return ""
 
 
+def _contracts(soup: BeautifulSoup) -> dict[str, str]:
+    """В извещении ссылки на реестр и на печатные формы содержат разные номера."""
+    contracts = {}
+    for link in soup.select('table a[href*="/epz/contractfz223/search/results.html?"]'):
+        url = urljoin("https://zakupki.gov.ru/", link["href"])
+        if not url.startswith("https://zakupki.gov.ru/epz/contractfz223/search/results.html?"):
+            continue
+        match = re.fullmatch(r"Договор\s*№\s*([0-9]+)", _normalize(link.get_text(" ")), re.I)
+        if match:
+            contracts.setdefault(f"Договор №{match[1]}", url)
+    if contracts:
+        return {
+            "договор": "|".join(contracts),
+            "ссылки на договоры": "|".join(contracts.values()),
+        }
+
+    # В карточке самого договора сохраняем прежний формат реестрового номера.
+    registry = soup.select_one(".cardMainInfo__purchaseLink")
+    if registry:
+        number = _normalize(registry.get_text(" "))
+        if number.startswith("№"):
+            return {"договор": number}
+    return {}
+
+
 def _card_fields(soup: BeautifulSoup, requested: set[str]) -> dict[str, str]:
     fields = {}
-    if "договор" in requested:
-        # Реестровый номер в шапке не имеет отдельной подписи.
-        registry = soup.select_one(".cardMainInfo__purchaseLink")
-        if registry:
-            number = _normalize(registry.get_text(" "))
-            if number.startswith("№"):
-                fields["договор"] = number
+    if requested & {"договор", "ссылки на договоры"}:
+        fields.update(_contracts(soup))
 
     for label in soup.find_all(class_=list(FIELD_PAIRS)):
         key = field_key(label.get_text(" "))
